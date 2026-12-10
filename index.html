@@ -41,9 +41,10 @@ const sha=async s=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new T
 let CFG={plan:[{id:"p1",n:"Çay molası",d:15,c:2},{id:"p2",n:"Yemek molası",d:30,c:1}],staff:[],max:0,ntfy:"",pin:""},LOG=[],me=localStorage.getItem("ck_me")||"",view="home",curDay=dayKey(),unsub=null,alerted={};
 const open_=()=>LOG.filter(l=>!l.end),used=(s,p)=>LOG.filter(l=>l.sid==s&&l.pid==p).length;
 const toast=m=>{const t=$("#t");t.textContent=m;t.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display="none",3500)};
+const errT=e=>toast("Hata: "+(e&&e.code=="permission-denied"?"Firestore kuralları yazmaya izin vermiyor (izin reddedildi).":(e&&e.message)||e));
 const fmt=ms=>{const s=Math.abs(Math.round(ms/1e3));return(ms<0?"+":"")+p2(Math.floor(s/60))+":"+p2(s%60)};
 
-function listen(){unsub&&unsub();unsub=db.collection("log").where("day","==",curDay).onSnapshot(q=>{LOG=q.docs.map(d=>({id:d.id,...d.data()}));view=="home"?home():alog()})}
+function listen(){unsub&&unsub();unsub=db.collection("log").where("day","==",curDay).onSnapshot(q=>{LOG=q.docs.map(d=>({id:d.id,...d.data()}));view=="home"?home():alog()},errT)}
 ref.onSnapshot(s=>{if(s.exists)CFG=Object.assign(CFG,s.data());if(view=="home")home()});
 firebase.auth().signInAnonymously().then(()=>{listen();home()}).catch(e=>{$("#app").innerHTML='<div class="card">Bağlantı kurulamadı: '+E(e.message)+'<br>Firebase ayarlarını ve Anonymous girişi kontrol edin.</div>'});
 
@@ -58,14 +59,14 @@ function home(){
   $("#app").innerHTML=h;tick();
 }
 function setMe(v){me=v;localStorage.setItem("ck_me",v);home()}
-async function startB(pid){const p=CFG.plan.find(x=>x.id==pid),s=CFG.staff.find(x=>x.id==me);if(!p||!s)return;
+async function startB(pid){try{const p=CFG.plan.find(x=>x.id==pid),s=CFG.staff.find(x=>x.id==me);if(!p||!s)return;
   if(open_().some(l=>l.sid==me))return toast("Önce devam eden molanı bitir.");
   if(used(me,pid)>=p.c)return toast("Bugünkü hakkın bitti.");
   if(CFG.max&&open_().length>=CFG.max)return toast("Şu an en fazla "+CFG.max+" kişi molada olabilir.");
   await db.collection("log").add({day:curDay,sid:me,sn:s.n,pid:p.id,pn:p.n,d:p.d,start:Date.now(),end:null});
   if(CFG.ntfy)fetch("https://ntfy.sh/"+CFG.ntfy+"-"+me,{method:"POST",headers:{Delay:p.d+"m",Title:"Mola bitti"},body:"Molan doldu, postana dön."}).catch(()=>{});
-}
-function endB(id){db.collection("log").doc(id).update({end:Date.now()})}
+}catch(e){errT(e)}}
+function endB(id){db.collection("log").doc(id).update({end:Date.now()}).catch(errT)}
 function tick(){
   if(dayKey()!=curDay){curDay=dayKey();listen()}
   document.querySelectorAll("#mc,.cd2").forEach(e=>{const rem=+e.dataset.s+e.dataset.d*6e4-Date.now();e.textContent=fmt(rem);e.classList.toggle("over",rem<0)});
@@ -95,7 +96,7 @@ function admin(){view="admin";
 }
 function add(k){collect();k=="plan"?CFG.plan.push({id:uid(),n:"Yeni mola",d:15,c:1}):CFG.staff.push({id:uid(),n:""});admin()}
 function del(k,id){collect();CFG[k]=CFG[k].filter(x=>x.id!=id);admin()}
-async function save(){collect();await ref.set({plan:CFG.plan,staff:CFG.staff,max:CFG.max,ntfy:CFG.ntfy},{merge:true});toast("Kaydedildi.")}
+async function save(){collect();try{await ref.set({plan:CFG.plan,staff:CFG.staff,max:CFG.max,ntfy:CFG.ntfy},{merge:true});toast("Kaydedildi.")}catch(e){errT(e)}}
 async function newPin(){const a=prompt("Yeni yönetici şifresi (en az 4 karakter)");if(!a||a.length<4)return;CFG.pin=await sha(a);await ref.set({pin:CFG.pin},{merge:true});toast("Şifre değiştirildi.")}
 function alog(){const e=$("#alog");if(!e)return;const L=[...LOG].sort((a,b)=>b.start-a.start);
   e.innerHTML=L.length?L.map(l=>{const dur=Math.round(((l.end||Date.now())-l.start)/6e4),late=dur>l.d;return'<div class="li"><span>'+E(l.sn)+' <span class="tag">'+E(l.pn)+" · "+hm(l.start)+(l.end?"–"+hm(l.end):" · devam ediyor")+'</span></span><span class="'+(late?"late":"tag")+'">'+dur+"/"+l.d+" dk</span></div>"}).join(""):'<div class="tag">Bugün mola kaydı yok.</div>'}
